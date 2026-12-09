@@ -45,7 +45,7 @@ VAULT="${OBSIDIAN_SYNC_VAULT:-$(cat "$CONF_DIR/vault" 2>/dev/null)}"
 # the most informative line of git output (e.g. "Permission denied"), not the last one
 errline() { grep -m1 -iE 'denied|fatal|error|rejected|could not|timed out' <<<"$1" || head -1 <<<"$1"; }
 
-log() { echo "$(date '+%d.%m.%Y %H:%M') $*" >> "$LOG"; [ -t 1 ] && echo "$*"; return 0; }
+log() { echo "$(date '+%Y-%m-%d %H:%M') $*" >> "$LOG"; [ -t 1 ] && echo "$*"; return 0; }
 
 # ------------------------------------------------------------------ sync
 
@@ -95,7 +95,7 @@ do_sync() {
   git add -A
   local out
   if ! git diff --cached --quiet; then
-    if ! out=$(git commit -q -m "Update $(date '+%d.%m.%Y %H:%M')" 2>&1); then
+    if ! out=$(git commit -q -m "Update $(date '+%Y-%m-%d %H:%M')" 2>&1); then
       log "commit error: $(errline "$out")"; exit 1
     fi
   fi
