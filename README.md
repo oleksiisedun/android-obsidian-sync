@@ -29,6 +29,10 @@ Step-by-step guide: <!-- link to article -->
 
 Git merges changes in different parts of the same note on its own. If the same lines were changed on two devices, the note is committed with `<<<<<<<` `=======` `>>>>>>>` markers, and for images and PDFs your version is kept next to it as `file.conflict-date`. No data is lost.
 
+## Development
+
+`make check` runs `bash -n`, `shellcheck` and `shfmt -d`; `make fmt` applies formatting.
+
 ## On a computer (Linux, macOS)
 
 ```bash
