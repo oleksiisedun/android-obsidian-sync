@@ -1,35 +1,35 @@
 # android-obsidian-sync
 
-Автоматична синхронізація сховища Obsidian на Android через Git: без плагінів Obsidian і без платних сервісів. Синхронізацію раз на 15 хвилин запускає планувальник Android через Termux, тож вона працює, навіть коли Termux закритий.
+Automatic Obsidian vault sync on Android via Git: no Obsidian plugins and no paid services. The Android scheduler runs the sync every 15 minutes through Termux, so it works even when Termux is closed.
 
-## Встановлення
+## Installation
 
-1. З **F-Droid** встановіть **Termux** і **Termux:API**, з Google Play — **Obsidian**.
-2. У Termux виконайте:
+1. Install **Termux** and **Termux:API** from **F-Droid**, and **Obsidian** from Google Play.
+2. In Termux, run:
 
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/oleksiisedun/android-obsidian-sync/main/setup.sh && bash setup.sh
    ```
 
-3. В Obsidian відкрийте створену теку як сховище.
-4. Налаштування Android → Застосунки → Termux і Termux:API → Батарея → «Без обмежень».
+3. In Obsidian, open the created folder as a vault.
+4. Android Settings → Apps → Termux and Termux:API → Battery → "Unrestricted".
 
-Покрокова інструкція: <!-- посилання на статтю -->
+Step-by-step guide: <!-- link to article -->
 
-## Команди
+## Commands
 
-| Команда | Що робить |
+| Command | What it does |
 | --- | --- |
-| `obsidian-sync` | Синхронізувати зараз |
-| `obsidian-sync status` | Перевірити, чи все працює |
-| `obsidian-sync log` | Журнал помилок і конфліктів |
-| `obsidian-sync schedule 30` | Змінити інтервал (не менше 15 хв) |
+| `obsidian-sync` | Sync now |
+| `obsidian-sync status` | Check that everything works |
+| `obsidian-sync log` | Error and conflict log |
+| `obsidian-sync schedule 30` | Change the interval (15 min minimum) |
 
-## Конфлікти
+## Conflicts
 
-Зміни в різних місцях однієї нотатки Git зливає сам. Якщо ті самі рядки змінено на двох пристроях, нотатка комітиться з маркерами `<<<<<<<` `=======` `>>>>>>>`, а для картинок і PDF ваша версія зберігається поруч як `файл.conflict-дата`. Дані не губляться.
+Git merges changes in different parts of the same note on its own. If the same lines were changed on two devices, the note is committed with `<<<<<<<` `=======` `>>>>>>>` markers, and for images and PDFs your version is kept next to it as `file.conflict-date`. No data is lost.
 
-## На комп'ютері (Linux, macOS)
+## On a computer (Linux, macOS)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/oleksiisedun/android-obsidian-sync/main/obsidian-sync -o ~/.local/bin/obsidian-sync
