@@ -32,6 +32,7 @@ command -v timeout >/dev/null || timeout() { shift; "$@"; }
 CONF_DIR="$HOME/.config/obsidian-sync"
 LOG="$CONF_DIR/sync.log"
 STAMP="$CONF_DIR/last-ok"
+RUN_STAMP="$CONF_DIR/last-run"
 JOB_ID=4711
 DEFAULT_INTERVAL_MIN=15
 mkdir -p "$CONF_DIR"
@@ -69,6 +70,7 @@ rebase_onto_remote() {
 }
 
 do_sync() {
+  date +%s > "$RUN_STAMP"   # фіксуємо сам факт запуску, навіть якщо далі буде помилка
   if [ -z "$VAULT" ] || [ ! -d "$VAULT/.git" ]; then
     log "помилка: не знайдено Git-репозиторій сховища (${VAULT:-шлях не задано})"
     exit 1
@@ -170,6 +172,9 @@ do_status() {
     fi
   fi
 
+  if [ -f "$RUN_STAMP" ]; then
+    echo "  Останній запуск: $(( (now - $(cat "$RUN_STAMP")) / 60 )) хв тому"
+  fi
   if [ -f "$STAMP" ]; then
     last=$(cat "$STAMP"); age=$(( (now - last) / 60 ))
     if [ "$age" -le $(( interval * 3 )) ]; then

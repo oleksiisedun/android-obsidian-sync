@@ -119,6 +119,9 @@ ok ".gitignore налаштовано"
 # ------------------------------------------------------------------ 6. obsidian-sync
 step "6/7 Встановлюю obsidian-sync"
 curl -fsSL "$RAW/obsidian-sync" -o "$PREFIX/bin/obsidian-sync"
+# Планувальник Android запускає скрипт напряму, без підміни шляхів, яку робить термінал Termux,
+# а /usr/bin/env на Android немає — тому прописуємо повний шлях до bash
+sed -i "1s|.*|#!$PREFIX/bin/bash|" "$PREFIX/bin/obsidian-sync"
 chmod +x "$PREFIX/bin/obsidian-sync"
 mkdir -p "$HOME/.config/obsidian-sync"
 echo "$VAULT" > "$HOME/.config/obsidian-sync/vault"
