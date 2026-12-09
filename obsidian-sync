@@ -17,6 +17,9 @@
 
 set -u
 
+# git's messages are matched by errline() below, so keep them in English on any locale
+export LC_ALL=C
+
 if [ -d /data/data/com.termux/files/usr ]; then
   IS_TERMUX=1
   export PREFIX=/data/data/com.termux/files/usr
@@ -220,6 +223,6 @@ case "${1:-}" in
   status)          do_status ;;
   log)             if [ -s "$LOG" ]; then tail -50 "$LOG"; else echo "The log is empty — no errors so far."; fi ;;
   schedule)        do_schedule "${2:-}" ;;
-  -h|--help|help)  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help)  awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
   *)               echo "Unknown command: $1. See  obsidian-sync help"; exit 1 ;;
 esac
