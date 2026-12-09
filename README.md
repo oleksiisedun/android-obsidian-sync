@@ -39,5 +39,5 @@ Git merges changes in different parts of the same note on its own. If the same l
 curl -fsSL https://raw.githubusercontent.com/oleksiisedun/android-obsidian-sync/main/obsidian-sync -o ~/.local/bin/obsidian-sync
 chmod +x ~/.local/bin/obsidian-sync
 mkdir -p ~/.config/obsidian-sync && echo "$HOME/Notes" > ~/.config/obsidian-sync/vault
-( crontab -l 2>/dev/null; echo "*/10 * * * * $HOME/.local/bin/obsidian-sync" ) | crontab -
+( crontab -l 2>/dev/null; echo "*/5 * * * * $HOME/.local/bin/obsidian-sync" ) | crontab -
 ```
