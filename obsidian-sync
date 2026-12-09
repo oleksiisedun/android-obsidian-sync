@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# obsidian-sync — автоматична синхронізація сховища Obsidian через Git.
+# https://github.com/oleksiisedun/android-obsidian-sync
+#
+#   obsidian-sync                  синхронізувати зараз (так його запускає планувальник)
+#   obsidian-sync status           перевірити, чи все працює
+#   obsidian-sync log              показати журнал помилок і конфліктів
+#   obsidian-sync schedule [хв]    (Android) запланувати автозапуск, типово кожні 15 хв
+#
+# Шлях до сховища береться зі змінної OBSIDIAN_SYNC_VAULT
+# або з файлу ~/.config/obsidian-sync/vault (один рядок — повний шлях).
+#
+# Як розв'язуються конфлікти: зміни в різних місцях файлу Git зливає сам;
+# якщо на двох пристроях змінено ті самі рядки, файл комітиться з маркерами
+# <<<<<<< ======= >>>>>>>; для картинок, PDF тощо ваша версія зберігається
+# поруч як <файл>.conflict-<дата>. Дані не губляться.
+
+set -u
+
+if [ -d /data/data/com.termux/files/usr ]; then
+  IS_TERMUX=1
+  export PREFIX=/data/data/com.termux/files/usr
+  export PATH="$PREFIX/bin:$PATH"
+  export HOME="${HOME:-/data/data/com.termux/files/home}"
+else
+  IS_TERMUX=0
+fi
+
+# на macOS немає timeout — тоді просто запускаємо команду без обмеження часу
+command -v timeout >/dev/null || timeout() { shift; "$@"; }
+
+CONF_DIR="$HOME/.config/obsidian-sync"
+LOG="$CONF_DIR/sync.log"
+STAMP="$CONF_DIR/last-ok"
+JOB_ID=4711
+DEFAULT_INTERVAL_MIN=15
+mkdir -p "$CONF_DIR"
+
+VAULT="${OBSIDIAN_SYNC_VAULT:-$(cat "$CONF_DIR/vault" 2>/dev/null)}"
+
+# найінформативніший рядок із виводу git (наприклад, «Permission denied»), а не останній
+errline() { grep -m1 -iE 'denied|fatal|error|rejected|could not|timed out' <<<"$1" || head -1 <<<"$1"; }
+
+log() { echo "$(date '+%d.%m.%Y %H:%M') $*" >> "$LOG"; [ -t 1 ] && echo "$*"; return 0; }
+
+# ------------------------------------------------------------------ синхронізація
+
+rebase_onto_remote() {
+  git rebase -q '@{u}' >/dev/null 2>&1 && return 0
+  local tries=0 stamp f
+  while [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; do
+    stamp=$(date '+%Y-%m-%d_%H-%M-%S')
+    while IFS= read -r -d '' f; do
+      if grep -q '^<<<<<<< ' "$f" 2>/dev/null; then
+        log "конфлікт: $f — у файлі маркери <<<<<<< >>>>>>>"
+      elif git cat-file -e ":3:$f" 2>/dev/null && ! git show ":3:$f" | cmp -s - "$f"; then
+        # бінарний файл: зберігаємо свою версію поруч
+        git show ":3:$f" > "$f.conflict-$stamp"
+        log "конфлікт: $f — ваша версія збережена як $f.conflict-$stamp"
+      fi
+    done < <(git diff --name-only --diff-filter=U -z)
+
+    git add -A
+    git rebase --continue >/dev/null 2>&1 || git rebase --skip >/dev/null 2>&1
+
+    tries=$((tries + 1))
+    if [ "$tries" -gt 50 ]; then git rebase --abort; log "помилка: не вдалося злити зміни"; exit 1; fi
+  done
+}
+
+do_sync() {
+  if [ -z "$VAULT" ] || [ ! -d "$VAULT/.git" ]; then
+    log "помилка: не знайдено Git-репозиторій сховища (${VAULT:-шлях не задано})"
+    exit 1
+  fi
+  cd "$VAULT" || exit 1
+
+  export GIT_EDITOR=true
+  export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
+  command -v renice >/dev/null && renice -n 10 -p $$ >/dev/null 2>&1
+
+  # Один запуск за раз; «завислий» замок старший за 30 хв прибираємо
+  local lock=.git/obsidian-sync.lock
+  if ! mkdir "$lock" 2>/dev/null; then
+    [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] || exit 0
+    rm -rf "$lock"; mkdir "$lock" 2>/dev/null || exit 0
+  fi
+  trap 'rmdir "$VAULT/.git/obsidian-sync.lock" 2>/dev/null' EXIT
+
+  git add -A
+  local out
+  if ! git diff --cached --quiet; then
+    if ! out=$(git commit -q -m "Update $(date '+%d.%m.%Y %H:%M')" 2>&1); then
+      log "помилка commit: $(errline "$out")"; exit 1
+    fi
+  fi
+
+  # Новий порожній репозиторій: перший пуш задає гілку на сервері
+  if ! git rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
+    git rev-parse -q --verify HEAD >/dev/null || exit 0
+    if out=$(timeout 120 git push -q -u origin HEAD 2>&1); then date +%s > "$STAMP"; exit 0; fi
+    log "помилка push: $(errline "$out")"; exit 1
+  fi
+
+  local _
+  for _ in 1 2 3; do
+    if ! out=$(timeout 120 git fetch -q 2>&1); then
+      log "немає зв'язку з сервером: $(errline "$out")"; exit 0
+    fi
+    rebase_onto_remote
+    if out=$(timeout 120 git push -q 2>&1); then
+      date +%s > "$STAMP"
+      [ -t 1 ] && echo "Синхронізовано."
+      exit 0
+    fi
+    sleep $(( RANDOM % 20 + 10 ))   # інший пристрій пушив у ту саму мить — пробуємо ще
+  done
+  log "помилка push: $(errline "$out")"
+  exit 1
+}
+
+# ------------------------------------------------------------------ планувальник (Android)
+
+do_schedule() {
+  if [ "$IS_TERMUX" != 1 ]; then
+    echo "Ця команда лише для Termux. На комп'ютері запускайте obsidian-sync через cron."; exit 1
+  fi
+  if ! command -v termux-job-scheduler >/dev/null; then
+    echo "Немає termux-job-scheduler: виконайте  pkg install termux-api  і встановіть застосунок Termux:API з F-Droid."; exit 1
+  fi
+  local min="${1:-$DEFAULT_INTERVAL_MIN}"
+  [ "$min" -ge 15 ] 2>/dev/null || min=15      # Android не дозволяє частіше
+  timeout 20 termux-job-scheduler --job-id "$JOB_ID" --script "$PREFIX/bin/obsidian-sync" \
+    --period-ms $(( min * 60000 )) --persisted true --network any >/dev/null \
+    || { echo "Не вдалося запланувати. Перевірте, що Termux:API встановлено з F-Droid."; exit 1; }
+  echo "$min" > "$CONF_DIR/interval"
+  echo "Автосинхронізацію заплановано: кожні $min хв (коли є інтернет)."
+}
+
+job_scheduled() { timeout 20 termux-job-scheduler -p 2>/dev/null | grep -q 'obsidian-sync'; }
+
+# ------------------------------------------------------------------ перевірка
+
+do_status() {
+  local ok=0 bad=0 warn=0 now last age interval ahead conflicts
+  pass() { printf '\e[32m✓\e[0m %s\n' "$1"; ok=$((ok + 1)); }
+  fail() { printf '\e[31m✗\e[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '    → %s\n' "$2"; bad=$((bad + 1)); }
+  note() { printf '\e[33m!\e[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '    → %s\n' "$2"; warn=$((warn + 1)); }
+  now=$(date +%s)
+  interval=$(cat "$CONF_DIR/interval" 2>/dev/null || echo "$DEFAULT_INTERVAL_MIN")
+
+  if [ -n "$VAULT" ] && [ -d "$VAULT/.git" ]; then
+    pass "Сховище: $VAULT"
+  else
+    fail "Не знайдено Git-репозиторій сховища (${VAULT:-шлях не задано})" "запустіть setup.sh ще раз"
+    exit 1
+  fi
+
+  if [ "$IS_TERMUX" = 1 ]; then
+    if ! command -v termux-job-scheduler >/dev/null; then
+      fail "Немає termux-job-scheduler" "pkg install termux-api"
+    elif ! timeout 20 termux-job-scheduler -p >/dev/null 2>&1; then
+      fail "Termux:API не відповідає" "встановіть застосунок Termux:API з F-Droid (з того ж джерела, що й Termux)"
+    elif job_scheduled; then
+      pass "Автосинхронізацію заплановано (кожні $interval хв)"
+    else
+      do_schedule "$interval" >/dev/null 2>&1 && job_scheduled \
+        && note "Автосинхронізація не була запланована — заплановано знову" "таке буває після примусової зупинки Termux" \
+        || fail "Не вдалося запланувати автосинхронізацію" "obsidian-sync schedule"
+    fi
+  fi
+
+  if [ -f "$STAMP" ]; then
+    last=$(cat "$STAMP"); age=$(( (now - last) / 60 ))
+    if [ "$age" -le $(( interval * 3 )) ]; then
+      pass "Остання вдала синхронізація: $age хв тому"
+    elif [ "$age" -le 360 ]; then
+      note "Остання вдала синхронізація: $age хв тому" "якщо телефон довго лежав без діла, Android міг відкласти запуск — це нормально"
+    else
+      fail "Остання вдала синхронізація: $(( age / 60 )) год тому" "obsidian-sync log — подивіться, що пішло не так"
+    fi
+  else
+    fail "Вдалої синхронізації ще не було" "запустіть obsidian-sync і подивіться на помилку"
+  fi
+
+  ahead=$(git -C "$VAULT" rev-list --count '@{u}..HEAD' 2>/dev/null)
+  [ "${ahead:-0}" -gt 0 ] && note "Незапушених комітів: $ahead" "obsidian-sync — спробувати зараз" || pass "Усі зміни на сервері"
+
+  conflicts=$( { git -C "$VAULT" grep -l '^<<<<<<< ' 2>/dev/null; git -C "$VAULT" ls-files '*.conflict-*' 2>/dev/null; } | sort -u)
+  if [ -n "$conflicts" ]; then
+    note "Файли з конфліктами (розберіть вручну):"; echo "$conflicts" | sed 's/^/      /'
+  else
+    pass "Конфліктів немає"
+  fi
+
+  if [ -s "$LOG" ]; then
+    echo; echo "Останні записи журналу:"; tail -5 "$LOG" | sed 's/^/  /'
+  fi
+  if [ "$IS_TERMUX" = 1 ]; then
+    echo
+    note "Перевірте вручну: Налаштування → Застосунки → Termux і Termux:API → Батарея → «Без обмежень»"
+  fi
+  echo
+  printf 'Підсумок: \e[32m%d OK\e[0m, \e[31m%d помилок\e[0m, \e[33m%d попереджень\e[0m\n' "$ok" "$bad" "$warn"
+  [ "$bad" -eq 0 ]
+}
+
+# ------------------------------------------------------------------ main
+
+# журнал не росте безкінечно
+[ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 500 ] && { tail -300 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
+
+case "${1:-}" in
+  "")              do_sync ;;
+  status)          do_status ;;
+  log)             if [ -s "$LOG" ]; then tail -50 "$LOG"; else echo "Журнал порожній — помилок не було."; fi ;;
+  schedule)        do_schedule "${2:-}" ;;
+  -h|--help|help)  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)               echo "Невідома команда: $1. Див.  obsidian-sync help"; exit 1 ;;
+esac
