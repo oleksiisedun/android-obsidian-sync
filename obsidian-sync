@@ -30,7 +30,10 @@ else
 fi
 
 # macOS has no timeout — then just run the command without a time limit
-command -v timeout >/dev/null || timeout() { shift; "$@"; }
+command -v timeout >/dev/null || timeout() {
+  shift
+  "$@"
+}
 
 CONF_DIR="$HOME/.config/obsidian-sync"
 LOG="$CONF_DIR/sync.log"
@@ -45,7 +48,11 @@ VAULT="${OBSIDIAN_SYNC_VAULT:-$(cat "$CONF_DIR/vault" 2>/dev/null)}"
 # the most informative line of git output (e.g. "Permission denied"), not the last one
 errline() { grep -m1 -iE 'denied|fatal|error|rejected|could not|timed out' <<<"$1" || head -1 <<<"$1"; }
 
-log() { echo "$(date '+%Y-%m-%d %H:%M') $*" >> "$LOG"; [ -t 1 ] && echo "$*"; return 0; }
+log() {
+  echo "$(date '+%Y-%m-%d %H:%M') $*" >>"$LOG"
+  [ -t 1 ] && echo "$*"
+  return 0
+}
 
 # ------------------------------------------------------------------ sync
 
@@ -59,7 +66,7 @@ rebase_onto_remote() {
         log "conflict: $f — the file contains <<<<<<< >>>>>>> markers"
       elif git cat-file -e ":3:$f" 2>/dev/null && ! git show ":3:$f" | cmp -s - "$f"; then
         # binary file: keep your version next to it
-        git show ":3:$f" > "$f.conflict-$stamp"
+        git show ":3:$f" >"$f.conflict-$stamp"
         log "conflict: $f — your version saved as $f.conflict-$stamp"
       fi
     done < <(git diff --name-only --diff-filter=U -z)
@@ -68,12 +75,16 @@ rebase_onto_remote() {
     git rebase --continue >/dev/null 2>&1 || git rebase --skip >/dev/null 2>&1
 
     tries=$((tries + 1))
-    if [ "$tries" -gt 50 ]; then git rebase --abort; log "error: could not merge changes"; exit 1; fi
+    if [ "$tries" -gt 50 ]; then
+      git rebase --abort
+      log "error: could not merge changes"
+      exit 1
+    fi
   done
 }
 
 do_sync() {
-  date +%s > "$RUN_STAMP"   # record the run itself, even if an error follows
+  date +%s >"$RUN_STAMP" # record the run itself, even if an error follows
   if [ -z "$VAULT" ] || [ ! -d "$VAULT/.git" ]; then
     log "error: vault Git repository not found (${VAULT:-path not set})"
     exit 1
@@ -88,7 +99,8 @@ do_sync() {
   local lock=.git/obsidian-sync.lock
   if ! mkdir "$lock" 2>/dev/null; then
     [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] || exit 0
-    rm -rf "$lock"; mkdir "$lock" 2>/dev/null || exit 0
+    rm -rf "$lock"
+    mkdir "$lock" 2>/dev/null || exit 0
   fi
   trap 'rmdir "$VAULT/.git/obsidian-sync.lock" 2>/dev/null' EXIT
 
@@ -96,29 +108,35 @@ do_sync() {
   local out
   if ! git diff --cached --quiet; then
     if ! out=$(git commit -q -m "Update $(date '+%Y-%m-%d %H:%M')" 2>&1); then
-      log "commit error: $(errline "$out")"; exit 1
+      log "commit error: $(errline "$out")"
+      exit 1
     fi
   fi
 
   # New empty repository: the first push creates the branch on the server
   if ! git rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
     git rev-parse -q --verify HEAD >/dev/null || exit 0
-    if out=$(timeout 120 git push -q -u origin HEAD 2>&1); then date +%s > "$STAMP"; exit 0; fi
-    log "push error: $(errline "$out")"; exit 1
+    if out=$(timeout 120 git push -q -u origin HEAD 2>&1); then
+      date +%s >"$STAMP"
+      exit 0
+    fi
+    log "push error: $(errline "$out")"
+    exit 1
   fi
 
   local _
   for _ in 1 2 3; do
     if ! out=$(timeout 120 git fetch -q 2>&1); then
-      log "cannot reach the server: $(errline "$out")"; exit 0
+      log "cannot reach the server: $(errline "$out")"
+      exit 0
     fi
     rebase_onto_remote
     if out=$(timeout 120 git push -q 2>&1); then
-      date +%s > "$STAMP"
+      date +%s >"$STAMP"
       [ -t 1 ] && echo "Synced."
       exit 0
     fi
-    sleep $(( RANDOM % 20 + 10 ))   # another device pushed at the same moment — try again
+    sleep $((RANDOM % 20 + 10)) # another device pushed at the same moment — try again
   done
   log "push error: $(errline "$out")"
   exit 1
@@ -128,17 +146,22 @@ do_sync() {
 
 do_schedule() {
   if [ "$IS_TERMUX" != 1 ]; then
-    echo "This command is for Termux only. On a computer, run obsidian-sync via cron."; exit 1
+    echo "This command is for Termux only. On a computer, run obsidian-sync via cron."
+    exit 1
   fi
   if ! command -v termux-job-scheduler >/dev/null; then
-    echo "termux-job-scheduler not found: run  pkg install termux-api  and install the Termux:API app from F-Droid."; exit 1
+    echo "termux-job-scheduler not found: run  pkg install termux-api  and install the Termux:API app from F-Droid."
+    exit 1
   fi
   local min="${1:-$DEFAULT_INTERVAL_MIN}"
-  [ "$min" -ge 15 ] 2>/dev/null || min=15      # Android does not allow more often
+  [ "$min" -ge 15 ] 2>/dev/null || min=15 # Android does not allow more often
   timeout 20 termux-job-scheduler --job-id "$JOB_ID" --script "$PREFIX/bin/obsidian-sync" \
-    --period-ms $(( min * 60000 )) --persisted true --network any >/dev/null \
-    || { echo "Could not schedule. Check that Termux:API is installed from F-Droid."; exit 1; }
-  echo "$min" > "$CONF_DIR/interval"
+    --period-ms $((min * 60000)) --persisted true --network any >/dev/null ||
+    {
+      echo "Could not schedule. Check that Termux:API is installed from F-Droid."
+      exit 1
+    }
+  echo "$min" >"$CONF_DIR/interval"
   echo "Auto-sync scheduled: every $min min (when online)."
 }
 
@@ -148,9 +171,20 @@ job_scheduled() { timeout 20 termux-job-scheduler -p 2>/dev/null | grep -q 'obsi
 
 do_status() {
   local ok=0 bad=0 warn=0 now last age interval ahead conflicts
-  pass() { printf '\e[32m✓\e[0m %s\n' "$1"; ok=$((ok + 1)); }
-  fail() { printf '\e[31m✗\e[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '    → %s\n' "$2"; bad=$((bad + 1)); }
-  note() { printf '\e[33m!\e[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '    → %s\n' "$2"; warn=$((warn + 1)); }
+  pass() {
+    printf '\e[32m✓\e[0m %s\n' "$1"
+    ok=$((ok + 1))
+  }
+  fail() {
+    printf '\e[31m✗\e[0m %s\n' "$1"
+    [ -n "${2:-}" ] && printf '    → %s\n' "$2"
+    bad=$((bad + 1))
+  }
+  note() {
+    printf '\e[33m!\e[0m %s\n' "$1"
+    [ -n "${2:-}" ] && printf '    → %s\n' "$2"
+    warn=$((warn + 1))
+  }
   now=$(date +%s)
   interval=$(cat "$CONF_DIR/interval" 2>/dev/null || echo "$DEFAULT_INTERVAL_MIN")
 
@@ -169,40 +203,53 @@ do_status() {
     elif job_scheduled; then
       pass "Auto-sync is scheduled (every $interval min)"
     else
-      do_schedule "$interval" >/dev/null 2>&1 && job_scheduled \
-        && note "Auto-sync was not scheduled — scheduled it again" "this happens after Termux is force-stopped" \
-        || fail "Could not schedule auto-sync" "obsidian-sync schedule"
+      if do_schedule "$interval" >/dev/null 2>&1 && job_scheduled; then
+        note "Auto-sync was not scheduled — scheduled it again" "this happens after Termux is force-stopped"
+      else
+        fail "Could not schedule auto-sync" "obsidian-sync schedule"
+      fi
     fi
   fi
 
   if [ -f "$RUN_STAMP" ]; then
-    echo "  Last run: $(( (now - $(cat "$RUN_STAMP")) / 60 )) min ago"
+    echo "  Last run: $(((now - $(cat "$RUN_STAMP")) / 60)) min ago"
   fi
   if [ -f "$STAMP" ]; then
-    last=$(cat "$STAMP"); age=$(( (now - last) / 60 ))
-    if [ "$age" -le $(( interval * 3 )) ]; then
+    last=$(cat "$STAMP")
+    age=$(((now - last) / 60))
+    if [ "$age" -le $((interval * 3)) ]; then
       pass "Last successful sync: $age min ago"
     elif [ "$age" -le 360 ]; then
       note "Last successful sync: $age min ago" "if the phone sat idle for long, Android may have delayed the run — this is normal"
     else
-      fail "Last successful sync: $(( age / 60 )) h ago" "obsidian-sync log — see what went wrong"
+      fail "Last successful sync: $((age / 60)) h ago" "obsidian-sync log — see what went wrong"
     fi
   else
     fail "No successful sync yet" "run obsidian-sync and look at the error"
   fi
 
   ahead=$(git -C "$VAULT" rev-list --count '@{u}..HEAD' 2>/dev/null)
-  [ "${ahead:-0}" -gt 0 ] && note "Unpushed commits: $ahead" "obsidian-sync — try now" || pass "All changes are on the server"
+  if [ "${ahead:-0}" -gt 0 ]; then
+    note "Unpushed commits: $ahead" "obsidian-sync — try now"
+  else
+    pass "All changes are on the server"
+  fi
 
-  conflicts=$( { git -C "$VAULT" grep -l '^<<<<<<< ' 2>/dev/null; git -C "$VAULT" ls-files '*.conflict-*' 2>/dev/null; } | sort -u)
+  conflicts=$({
+    git -C "$VAULT" grep -l '^<<<<<<< ' 2>/dev/null
+    git -C "$VAULT" ls-files '*.conflict-*' 2>/dev/null
+  } | sort -u)
   if [ -n "$conflicts" ]; then
-    note "Files with conflicts (resolve manually):"; echo "$conflicts" | sed 's/^/      /'
+    note "Files with conflicts (resolve manually):"
+    while IFS= read -r f; do printf '      %s\n' "$f"; done <<<"$conflicts"
   else
     pass "No conflicts"
   fi
 
   if [ -s "$LOG" ]; then
-    echo; echo "Latest log entries:"; tail -5 "$LOG" | sed 's/^/  /'
+    echo
+    echo "Latest log entries:"
+    tail -5 "$LOG" | sed 's/^/  /'
   fi
   if [ "$IS_TERMUX" = 1 ]; then
     echo
@@ -216,13 +263,16 @@ do_status() {
 # ------------------------------------------------------------------ main
 
 # keep the log from growing forever
-[ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 500 ] && { tail -300 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
+[ -f "$LOG" ] && [ "$(wc -l <"$LOG")" -gt 500 ] && { tail -300 "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
 
 case "${1:-}" in
-  "")              do_sync ;;
-  status)          do_status ;;
-  log)             if [ -s "$LOG" ]; then tail -50 "$LOG"; else echo "The log is empty — no errors so far."; fi ;;
-  schedule)        do_schedule "${2:-}" ;;
-  -h|--help|help)  awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
-  *)               echo "Unknown command: $1. See  obsidian-sync help"; exit 1 ;;
+"") do_sync ;;
+status) do_status ;;
+log) if [ -s "$LOG" ]; then tail -50 "$LOG"; else echo "The log is empty — no errors so far."; fi ;;
+schedule) do_schedule "${2:-}" ;;
+-h | --help | help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
+*)
+  echo "Unknown command: $1. See  obsidian-sync help"
+  exit 1
+  ;;
 esac

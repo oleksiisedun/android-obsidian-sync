@@ -11,14 +11,22 @@ set -e
 RAW="https://raw.githubusercontent.com/oleksiisedun/android-obsidian-sync/main"
 
 if [ ! -d /data/data/com.termux/files/usr ]; then
-  echo "This script is meant for Termux on Android."; exit 1
+  echo "This script is meant for Termux on Android."
+  exit 1
 fi
 
-step()  { printf '\n\e[1;34m==> %s\e[0m\n' "$1"; }
-ok()    { printf '\e[32m✓\e[0m %s\n' "$1"; }
-die()   { printf '\e[31m✗ %s\e[0m\n' "$1"; exit 1; }
-ask()   { local a; read -r -p "$1${2:+ [$2]}: " a < /dev/tty; echo "${a:-$2}"; }
-pause() { read -r -p "${1:-Press Enter to continue...}" _ < /dev/tty; }
+step() { printf '\n\e[1;34m==> %s\e[0m\n' "$1"; }
+ok() { printf '\e[32m✓\e[0m %s\n' "$1"; }
+die() {
+  printf '\e[31m✗ %s\e[0m\n' "$1"
+  exit 1
+}
+ask() {
+  local a
+  read -r -p "$1${2:+ [$2]}: " a </dev/tty
+  echo "${a:-$2}"
+}
+pause() { read -r -p "${1:-Press Enter to continue...}" _ </dev/tty; }
 
 # ------------------------------------------------------------------ 1. packages
 step "1/7 Installing packages (this may take a few minutes)"
@@ -37,7 +45,10 @@ step "2/7 Phone storage access"
 if [ ! -d "$HOME/storage/shared" ] || ! ls "$HOME/storage/shared" >/dev/null 2>&1; then
   echo "Android will now ask for file access permission — allow it."
   termux-setup-storage
-  for _ in $(seq 60); do ls "$HOME/storage/shared" >/dev/null 2>&1 && break; sleep 1; done
+  for _ in $(seq 60); do
+    ls "$HOME/storage/shared" >/dev/null 2>&1 && break
+    sleep 1
+  done
   ls "$HOME/storage/shared" >/dev/null 2>&1 || die "No storage access. Allow it and run setup.sh again."
 fi
 ok "Storage access OK"
@@ -79,8 +90,8 @@ if [ ! -f "$KEY" ]; then
 fi
 
 ssh_works() {
-  ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -T "git@$GIT_HOST" 2>&1 \
-    | grep -qiE "successfully authenticated|welcome to|logged in as|You've successfully"
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -T "git@$GIT_HOST" 2>&1 |
+    grep -qiE "successfully authenticated|welcome to|logged in as|You've successfully"
 }
 
 until ssh_works; do
@@ -88,7 +99,7 @@ until ssh_works; do
   echo "Add this public key on $GIT_HOST:"
   echo
   cat "$KEY.pub"
-  termux-clipboard-set < "$KEY.pub" 2>/dev/null && echo && echo "(the key is already copied to the clipboard)"
+  termux-clipboard-set <"$KEY.pub" 2>/dev/null && echo && echo "(the key is already copied to the clipboard)"
   echo
   echo "GitHub: repository → Settings → Deploy keys → Add deploy key → be sure to tick "Allow write access"."
   echo "GitLab: repository → Settings → Repository → Deploy keys → "Grant write permissions"."
@@ -107,12 +118,12 @@ else
   GIT_SSH_COMMAND="ssh -o BatchMode=yes" git clone -q "$REPO_URL" "$VAULT"
   ok "Cloned into $VAULT"
 fi
-git -C "$VAULT" config core.fileMode false   # Android storage does not keep file permissions
+git -C "$VAULT" config core.fileMode false # Android storage does not keep file permissions
 
 # Obsidian's constantly changing state files and the trash are not synced
 GI="$VAULT/.gitignore"
 for line in ".obsidian/workspace.json" ".obsidian/workspace-mobile.json" ".trash/"; do
-  grep -qxF "$line" "$GI" 2>/dev/null || echo "$line" >> "$GI"
+  grep -qxF "$line" "$GI" 2>/dev/null || echo "$line" >>"$GI"
 done
 ok ".gitignore configured"
 
@@ -124,7 +135,7 @@ curl -fsSL "$RAW/obsidian-sync" -o "$PREFIX/bin/obsidian-sync"
 sed -i "1s|.*|#!$PREFIX/bin/bash|" "$PREFIX/bin/obsidian-sync"
 chmod +x "$PREFIX/bin/obsidian-sync"
 mkdir -p "$HOME/.config/obsidian-sync"
-echo "$VAULT" > "$HOME/.config/obsidian-sync/vault"
+echo "$VAULT" >"$HOME/.config/obsidian-sync/vault"
 ok "The obsidian-sync command is ready"
 
 echo "First sync..."
